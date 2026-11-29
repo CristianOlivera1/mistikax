@@ -116,6 +116,8 @@ function buildAdminOrder(
     paymentMethod: row.paymentMethod,
     items,
     shippingCents: row.shippingCents,
+    discountCents: row.discountCents,
+    totalCents: row.totalCents,
     note: row.note,
     createdAt: row.createdAt.toISOString(),
     history,

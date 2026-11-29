@@ -6,7 +6,7 @@ import type { OrderStatus } from "@/lib/constants";
 
 export type OrderStatusFilter = OrderStatus | "all";
 
-export type PaymentMethod = "card" | "transfer" | "cod";
+export type PaymentMethod = "card" | "transfer" | "cod" | "mercadopago";
 
 export type OrderFilters = {
   status: OrderStatusFilter;
@@ -55,12 +55,15 @@ export type AdminOrder = {
   paymentMethod: PaymentMethod;
   items: OrderItem[];
   shippingCents: number;
+  discountCents?: number;
+  totalCents?: number;
   note: string;
   createdAt: string;
   history: OrderStatusEvent[];
 };
 
 export const PAYMENT_METHOD_LABELS = {
+  mercadopago: "Mercado Pago",
   card: "Tarjeta",
   transfer: "Transferencia",
   cod: "Contra entrega",
@@ -74,7 +77,12 @@ export function getOrderSubtotalCents(order: AdminOrder): number {
 }
 
 export function getOrderTotalCents(order: AdminOrder): number {
-  return getOrderSubtotalCents(order) + order.shippingCents;
+  return (
+    order.totalCents ??
+    getOrderSubtotalCents(order) -
+      (order.discountCents ?? 0) +
+      order.shippingCents
+  );
 }
 
 export function getOrderItemCount(order: AdminOrder): number {

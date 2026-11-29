@@ -16,6 +16,15 @@ const checkoutInput = {
 } as const;
 
 describe("checkoutSchema", () => {
+  it("accepts Mercado Pago as a checkout method", () => {
+    expect(
+      checkoutSchema.safeParse({
+        ...checkoutInput,
+        paymentMethod: "mercadopago",
+        termsAccepted: true,
+      }).success,
+    ).toBe(true);
+  });
   it("requires accepting the terms and conditions", () => {
     const result = checkoutSchema.safeParse({
       ...checkoutInput,

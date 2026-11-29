@@ -11,7 +11,7 @@ import {
   productStock,
   products,
 } from "@/db/schema";
-import { getStoreProduct } from "@/features/catalog/store-queries";
+import { getStoreProductsByIds } from "@/features/catalog/store-queries";
 import { clearCartCookie, readCartCookie } from "@/features/cart/cookie";
 import { getCustomerSession } from "@/features/customer-auth/queries";
 import { getSiteSettings } from "@/features/settings/queries";
@@ -26,16 +26,19 @@ import { formatMoney } from "@/lib/format";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { checkoutSchema, type CheckoutInput } from "./schema";
 import { signOrderToken } from "./token";
+import { getMercadoPagoCheckout } from "@/features/payments/checkout";
+import { isMercadoPagoEnabled } from "@/features/payments/config";
 
 export type CheckoutResult =
   | {
-    status: "success";
-    orderId: string;
-    number: number;
-    token: string;
-    totalCents: number;
-    whatsappUrl: string;
-  }
+      status: "success";
+      orderId: string;
+      number: number;
+      token: string;
+      totalCents: number;
+      whatsappUrl: string;
+      checkoutUrl?: string;
+    }
   | { status: "error"; message: string; fieldErrors?: Record<string, string> };
 
 type ResolvedLine = {
@@ -56,16 +59,33 @@ function digitsOnly(value: string): string {
   return value.replace(/\D/g, "");
 }
 
-function successFromExistingOrder(
-  order: typeof orders.$inferSelect,
-): CheckoutResult {
+async function successFromExistingOrder(
+  order: Pick<
+    typeof orders.$inferSelect,
+    "id" | "number" | "totalCents" | "paymentMethod"
+  >,
+): Promise<CheckoutResult> {
+  const token = signOrderToken(order.id, order.number);
+  let checkoutUrl: string | undefined;
+  if (order.paymentMethod === "mercadopago") {
+    try {
+      checkoutUrl =
+        (await getMercadoPagoCheckout(order.id, order.number, token)) ??
+        undefined;
+    } catch {
+      console.error("[mercadopago] Could not open checkout for saved order", {
+        orderId: order.id,
+      });
+    }
+  }
   return {
     status: "success",
     orderId: order.id,
     number: order.number,
-    token: signOrderToken(order.id, order.number),
+    token,
     totalCents: order.totalCents,
     whatsappUrl: "",
+    checkoutUrl,
   };
 }
 
@@ -126,11 +146,13 @@ export async function createOrderAction(
 
   const settings = await getSiteSettings();
   const paymentAllowed =
-    data.paymentMethod === "transfer"
-      ? settings.paymentTransfer
-      : data.paymentMethod === "cod"
-        ? settings.paymentCod
-        : false;
+    data.paymentMethod === "mercadopago"
+      ? isMercadoPagoEnabled() && settings.paymentCard
+      : data.paymentMethod === "transfer"
+        ? settings.paymentTransfer
+        : data.paymentMethod === "cod"
+          ? settings.paymentCod
+          : false;
 
   if (!paymentAllowed) {
     return {
@@ -140,21 +162,29 @@ export async function createOrderAction(
   }
 
   const resolved: ResolvedLine[] = [];
+  const productList = await getStoreProductsByIds([
+    ...new Set(lines.map((line) => line.productId)),
+  ]);
+  const productById = new Map(
+    productList.map((product) => [product.id, product]),
+  );
 
   for (const line of lines) {
-    const product = await getStoreProduct(line.productId);
+    const product = productById.get(line.productId);
 
     if (!product) {
       return {
         status: "error",
-        message: "Un producto de tu carrito ya no está disponible. Quítalo para continuar.",
+        message:
+          "Un producto de tu carrito ya no está disponible. Quítalo para continuar.",
       };
     }
 
     const stock = product.stock[line.size] ?? 0;
 
     if (stock < line.qty) {
-      const suffix = stock === 0 ? "ya no tiene stock" : `solo tiene ${stock} unidades`;
+      const suffix =
+        stock === 0 ? "ya no tiene stock" : `solo tiene ${stock} unidades`;
       return {
         status: "error",
         message: `${product.name} en talla ${line.size} ${suffix}. Ajusta tu carrito.`,
@@ -270,6 +300,14 @@ export async function createOrderAction(
     totals.totalCents = subtotalCents - discountCents + shippingCents;
   }
 
+  if (data.paymentMethod === "mercadopago" && totals.totalCents <= 0) {
+    return {
+      status: "error",
+      message:
+        "Mercado Pago requiere un total mayor a cero. Elige otro método para este pedido.",
+    };
+  }
+
   const customer = await getCustomerSession();
 
   let orderId = "";
@@ -302,7 +340,9 @@ export async function createOrderAction(
       );
 
       const [sequence] = await tx
-        .select({ value: sql<number>`coalesce(max(${orders.number}), 1000)::int` })
+        .select({
+          value: sql<number>`coalesce(max(${orders.number}), 1000)::int`,
+        })
         .from(orders);
       number = Number(sequence?.value ?? 1000) + 1;
       orderId = `ord_${number}`;
@@ -424,17 +464,24 @@ export async function createOrderAction(
   }
 
   if (existingOrderId) {
-    return {
-      status: "success",
-      orderId: existingOrderId,
+    return successFromExistingOrder({
+      id: existingOrderId,
       number: existingNumber,
-      token: signOrderToken(existingOrderId, existingNumber),
       totalCents: existingTotalCents,
-      whatsappUrl: "",
-    };
+      paymentMethod: data.paymentMethod,
+    });
   }
 
   await clearCartCookie();
+
+  if (data.paymentMethod === "mercadopago") {
+    return successFromExistingOrder({
+      id: orderId,
+      number,
+      totalCents: totals.totalCents,
+      paymentMethod: data.paymentMethod,
+    });
+  }
 
   const messageLines = resolved
     .map(

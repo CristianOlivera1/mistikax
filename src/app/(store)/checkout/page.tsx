@@ -6,6 +6,7 @@ import { CheckoutForm } from "@/features/checkout/components/checkout-form";
 import type { CheckoutPaymentMethod } from "@/features/checkout/schema";
 import { getCustomerSession } from "@/features/customer-auth/queries";
 import { getSiteSettings } from "@/features/settings/queries";
+import { getMercadoPagoConfig } from "@/features/payments/config";
 
 export const metadata: Metadata = {
   title: "Checkout",
@@ -20,7 +21,9 @@ export default async function CheckoutPage() {
   const settings = await getSiteSettings();
   const customer = await getCustomerSession();
   const paymentMethods: CheckoutPaymentMethod[] = [];
+  const mercadoPago = getMercadoPagoConfig();
 
+  if (mercadoPago && settings.paymentCard) paymentMethods.push("mercadopago");
   if (settings.paymentTransfer) paymentMethods.push("transfer");
   if (settings.paymentCod) paymentMethods.push("cod");
 
@@ -40,6 +43,7 @@ export default async function CheckoutPage() {
 
       <CheckoutForm
         paymentMethods={paymentMethods}
+        testPayments={Boolean(mercadoPago && !mercadoPago.liveMode)}
         customerName={customer?.fullName}
         customerEmail={customer?.email}
         lines={cart.lines}

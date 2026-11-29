@@ -6,6 +6,11 @@ import { SHIPPING_METHOD_LABELS } from "@/features/checkout/shipping";
 import { getSiteSettings } from "@/features/settings/queries";
 import { formatMoney } from "@/lib/format";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
+import { PaymentActions } from "@/features/payments/components/payment-actions";
+import {
+  PAYMENT_STATUS_LABELS,
+  paymentStatusMessage,
+} from "@/features/payments/status";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado",
@@ -35,9 +40,14 @@ export default async function CheckoutSuccessPage({
   if (!order) notFound();
 
   const settings = await getSiteSettings();
+  const onlinePayment = order.paymentMethod === "mercadopago";
+  const paymentStatus = order.payment?.status ?? "pending";
+  const expiredPayment = Boolean(
+    order.payment && order.payment.expiresAt <= new Date(),
+  );
   const whatsappUrl = buildWhatsAppLink(
     settings.whatsapp,
-    `Hola, soy ${order.customerName}. Acabo de hacer el pedido #${order.number}. ¿Cómo coordino el pago?`,
+    `Hola, soy ${order.customerName}. Quiero coordinar mi pedido #${order.number}.`,
   );
 
   return (
@@ -49,9 +59,42 @@ export default async function CheckoutSuccessPage({
         ¡Gracias, {order.customerName}!
       </h1>
       <p className="text-grey-dark mt-4 text-sm leading-relaxed">
-        Registramos tu pedido y lo preparamos para {order.city}. Coordina el
-        pago y la entrega por WhatsApp con nuestro equipo.
+        {onlinePayment
+          ? order.status === "cancelled"
+            ? "Este pedido fue cancelado. Si realizaste un pago, contáctanos para revisarlo."
+            : paymentStatusMessage(paymentStatus)
+          : "Registramos tu pedido. Coordina el pago y la entrega por WhatsApp con nuestro equipo."}
       </p>
+      {onlinePayment ? (
+        <section
+          className="border-grey-light mt-6 border p-4"
+          aria-live="polite"
+        >
+          <h2 className="text-sm font-semibold">
+            {PAYMENT_STATUS_LABELS[paymentStatus] ?? "Consultando pago"}
+          </h2>
+          {order.payment?.paymentId ? (
+            <p className="text-grey-dark mt-1 text-xs">
+              Operación de Mercado Pago: {order.payment.paymentId}
+            </p>
+          ) : null}
+          {expiredPayment && order.status === "pending" ? (
+            <p className="text-grey-dark mt-2 text-xs">
+              El enlace de pago venció. Contáctanos para coordinar tu pedido.
+            </p>
+          ) : null}
+          <PaymentActions
+            orderId={orderId}
+            number={number}
+            token={token}
+            canPay={
+              order.status === "pending" &&
+              !expiredPayment &&
+              ["pending", "rejected", "cancelled"].includes(paymentStatus)
+            }
+          />
+        </section>
+      ) : null}
       <p className="text-grey-dark mt-2 text-[11px] tracking-widest uppercase">
         {SHIPPING_METHOD_LABELS[order.shippingMethod]}
         {order.shippingMethod === "pickup"

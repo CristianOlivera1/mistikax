@@ -14,17 +14,20 @@ const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
 };
 
 type OrderStatusActionsProps = {
+  automaticPayment?: boolean;
   orderId: string;
   status: OrderStatus;
 };
 
 export function OrderStatusActions({
+  automaticPayment = false,
   orderId,
   status,
 }: OrderStatusActionsProps) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
-  const nextStatus = NEXT_STATUS[status];
+  const nextStatus =
+    automaticPayment && status === "pending" ? undefined : NEXT_STATUS[status];
   const canCancel = status === "pending" || status === "paid";
 
   if (!nextStatus && !canCancel) return null;

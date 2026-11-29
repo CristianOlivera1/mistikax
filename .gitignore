@@ -47,3 +47,5 @@ next-env.d.ts
 # keep the env template with the repo
 !.env.example
 .freebuff
+.atl/
+.mp-integrate-progress.md

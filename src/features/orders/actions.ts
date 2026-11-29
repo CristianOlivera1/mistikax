@@ -8,6 +8,7 @@ import {
   orderItems,
   orderStatusHistory,
   orders,
+  orderPayments,
   productStock,
   products,
 } from "@/db/schema";
@@ -20,8 +21,7 @@ import {
 } from "./service";
 
 type OrderActionResult =
-  | { status: "success" }
-  | { status: "error"; message: string };
+  { status: "success" } | { status: "error"; message: string };
 
 const orderIdSchema = z.string().trim().min(1).max(64);
 
@@ -62,6 +62,33 @@ export async function transitionOrderStatusAction(
 
       if (!order) {
         throw new Error("El pedido no existe.");
+      }
+
+      if (order.paymentMethod === "mercadopago") {
+        if (next === "paid")
+          throw new Error("Mercado Pago confirma el pago automáticamente.");
+        const [payment] = await tx
+          .select()
+          .from(orderPayments)
+          .where(eq(orderPayments.orderId, orderId))
+          .limit(1);
+        if (next === "shipped" && payment?.status !== "approved") {
+          throw new Error(
+            "Confirma el estado del pago en Mercado Pago antes de enviar.",
+          );
+        }
+        if (
+          next === "cancelled" &&
+          payment &&
+          !["refunded", "charged_back"].includes(payment.status) &&
+          (payment.expiresAt > new Date() ||
+            !["pending", "rejected", "cancelled"].includes(payment.status) ||
+            (payment.paymentId && payment.status === "pending"))
+        ) {
+          throw new Error(
+            "Cancela o devuelve el pago desde Mercado Pago. Un enlace activo o un cobro pendiente todavía puede recibir un pago.",
+          );
+        }
       }
 
       if (!canTransitionOrderStatus(order.status, next)) {

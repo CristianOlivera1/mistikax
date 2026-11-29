@@ -12,6 +12,8 @@ import { OrderStatusBadge } from "@/features/orders/components/order-status-badg
 import { OrderNoteForm } from "@/features/orders/components/order-note-form";
 import { OrderStatusActions } from "@/features/orders/components/order-status-actions";
 import { getOrderById, getOrderWhatsAppHref } from "@/features/orders/queries";
+import { getOrderPayment } from "@/features/payments/queries";
+import { PAYMENT_STATUS_LABELS } from "@/features/payments/status";
 import {
   PAYMENT_METHOD_LABELS,
   getOrderItemCount,
@@ -45,6 +47,10 @@ export default async function OrderDetailPage({
   if (!order) notFound();
 
   const subtotal = getOrderSubtotalCents(order);
+  const payment =
+    order.paymentMethod === "mercadopago"
+      ? await getOrderPayment(order.id)
+      : null;
 
   return (
     <div className="space-y-4">
@@ -70,10 +76,33 @@ export default async function OrderDetailPage({
                 WhatsApp
               </a>
             </Button>
-            <OrderStatusActions orderId={order.id} status={order.status} />
+            <OrderStatusActions
+              orderId={order.id}
+              status={order.status}
+              automaticPayment={order.paymentMethod === "mercadopago"}
+            />
           </>
         }
       />
+
+      {order.paymentMethod === "mercadopago" ? (
+        <SectionCard title="Pago en Mercado Pago" bodyClassName="space-y-2 p-5">
+          <p>
+            {payment
+              ? (PAYMENT_STATUS_LABELS[payment.status] ?? payment.status)
+              : "Pendiente de iniciar el pago"}
+          </p>
+          {payment?.paymentId ? (
+            <p className="text-muted-foreground text-xs">
+              Operación: {payment.paymentId}
+            </p>
+          ) : null}
+          <p className="text-muted-foreground text-xs">
+            Las devoluciones se realizan en Mercado Pago. Después de su
+            confirmación puedes cancelar el pedido aquí para restaurar el stock.
+          </p>
+        </SectionCard>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
@@ -129,6 +158,11 @@ export default async function OrderDetailPage({
                 <span>Total</span>
                 <span>{formatMoney(getOrderTotalCents(order))}</span>
               </div>
+              {(order.discountCents ?? 0) > 0 ? (
+                <p className="text-muted-foreground text-xs">
+                  Descuento incluido: {formatMoney(order.discountCents ?? 0)}
+                </p>
+              ) : null}
             </div>
           </SectionCard>
 

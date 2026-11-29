@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const CHECKOUT_PAYMENT_METHODS = {
+  mercadopago: "Mercado Pago · Yape o tarjeta",
   transfer: "Transferencia bancaria",
   cod: "Pago contra entrega",
 } as const;
@@ -34,7 +35,7 @@ export const checkoutSchema = z
     city: z.string().trim().max(80, "La ciudad es demasiado larga."),
     address: z.string().trim().max(200, "La dirección es demasiado larga."),
     note: z.string().trim().max(500, "La nota no debe superar 500 caracteres."),
-    paymentMethod: z.enum(["transfer", "cod"]),
+    paymentMethod: z.enum(["mercadopago", "transfer", "cod"]),
     shippingMethod: z.enum(CHECKOUT_SHIPPING_METHODS, {
       error: "Elige un método de entrega.",
     }),

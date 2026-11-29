@@ -61,10 +61,9 @@ export function PaymentSettingsForm({ settings }: PaymentSettingsFormProps) {
       <SectionCard title="Pagos" bodyClassName="space-y-3 p-5">
         <SwitchField
           id="payment-card"
-          label="Tarjeta de crédito o débito"
-          description="Próximamente"
+          label="Mercado Pago · Yape y tarjetas"
+          description="Checkout Pro. Disponible en la tienda cuando la conexión de Mercado Pago esté configurada."
           checked={paymentCard}
-          disabled
           onCheckedChange={(checked) =>
             form.setValue("paymentCard", checked, { shouldValidate: true })
           }
@@ -87,8 +86,8 @@ export function PaymentSettingsForm({ settings }: PaymentSettingsFormProps) {
         />
         <SwitchField
           id="payment-wallet"
-          label="Billeteras digitales"
-          description="Yape, Plin u otras. Próximamente."
+          label="Otras billeteras digitales"
+          description="Próximamente. Yape está incluido en la opción Mercado Pago."
           checked={paymentWallet}
           disabled
           onCheckedChange={(checked) =>

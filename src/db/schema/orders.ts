@@ -23,6 +23,7 @@ export const orderPaymentMethod = pgEnum("payment_method", [
   "card",
   "transfer",
   "cod",
+  "mercadopago",
 ]);
 
 export const shippingMethod = pgEnum("shipping_method", [

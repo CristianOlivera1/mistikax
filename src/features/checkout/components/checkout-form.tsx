@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition } from "react";
+import { useId, useRef, useState, useTransition } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -45,6 +45,7 @@ type ShippingConfig = {
 };
 
 type CheckoutFormProps = {
+  testPayments?: boolean;
   paymentMethods: CheckoutPaymentMethod[];
   lines: CartLineView[];
   subtotalCents: number;
@@ -65,6 +66,7 @@ function enabledMethods(shipping: ShippingConfig): ShippingMethod[] {
 }
 
 export function CheckoutForm({
+  testPayments = false,
   paymentMethods,
   lines,
   subtotalCents,
@@ -75,6 +77,7 @@ export function CheckoutForm({
 }: CheckoutFormProps) {
   const router = useRouter();
   const formId = useId();
+  const checkoutKey = useRef<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const methods = enabledMethods(shipping);
@@ -104,6 +107,8 @@ export function CheckoutForm({
   });
 
   const method = useWatch({ control, name: "shippingMethod" }) ?? defaultMethod;
+  const paymentMethod = useWatch({ control, name: "paymentMethod" });
+  const onlinePayment = paymentMethod === "mercadopago";
   const watchedZone = useWatch({ control, name: "shippingZone" });
   const zone: ShippingZone =
     method === "courier"
@@ -138,7 +143,19 @@ export function CheckoutForm({
   function onSubmit(values: CheckoutInput) {
     setServerError(null);
     startTransition(async () => {
-      const result = await createOrderAction(values);
+      checkoutKey.current ??= crypto.randomUUID();
+      let result: Awaited<ReturnType<typeof createOrderAction>>;
+      try {
+        result = await createOrderAction({
+          ...values,
+          idempotencyKey: checkoutKey.current,
+        });
+      } catch {
+        setServerError(
+          "No pudimos conectar. Inténtalo de nuevo; conservamos tu solicitud para evitar duplicados.",
+        );
+        return;
+      }
 
       if (result.status === "error") {
         setServerError(result.message);
@@ -152,6 +169,11 @@ export function CheckoutForm({
         return;
       }
 
+      if (result.checkoutUrl) {
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+
       router.push(
         `/checkout/success?order=${encodeURIComponent(result.orderId)}&number=${result.number}&token=${encodeURIComponent(result.token)}`,
       );
@@ -160,7 +182,7 @@ export function CheckoutForm({
 
   return (
     <form
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={(event) => handleSubmit(onSubmit)(event)}
       className="grid gap-12 lg:grid-cols-[1fr_380px]"
       noValidate
     >
@@ -396,6 +418,15 @@ export function CheckoutForm({
           {errors.paymentMethod ? (
             <p className="text-error text-xs">{errors.paymentMethod.message}</p>
           ) : null}
+          {onlinePayment ? (
+            <p className="text-grey-dark text-xs leading-relaxed">
+              Pagarás en Mercado Pago con los medios disponibles para esta
+              compra.
+              {testPayments
+                ? " Modo de prueba: usa los datos de prueba de Mercado Pago."
+                : ""}
+            </p>
+          ) : null}
         </fieldset>
 
         {serverError ? (
@@ -447,14 +478,22 @@ export function CheckoutForm({
 
         <Button
           type="submit"
-          disabled={pending || methods.length === 0}
+          disabled={
+            pending || methods.length === 0 || paymentMethods.length === 0
+          }
+          data-mp-checkout-cta={onlinePayment ? "checkout-pro" : undefined}
           className="bg-premium text-dark hover:bg-premium-hover hover:text-offwhite h-12 w-full rounded-none text-xs font-bold tracking-widest uppercase"
         >
-          {pending ? "Registrando pedido…" : "Confirmar pedido"}
+          {pending
+            ? "Preparando pedido…"
+            : onlinePayment
+              ? "Pagar con Mercado Pago"
+              : "Confirmar pedido"}
         </Button>
         <p className="text-grey-dark text-center text-[11px]">
-          Al confirmar recibirás el resumen y el enlace de WhatsApp para
-          coordinar el pago y la entrega.
+          {onlinePayment
+            ? "Al continuar guardaremos tu pedido y abriremos el pago seguro en Mercado Pago."
+            : "Al confirmar recibirás el resumen y el enlace de WhatsApp para coordinar el pago y la entrega."}
         </p>
       </div>
 

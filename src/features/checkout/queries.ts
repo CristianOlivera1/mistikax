@@ -5,8 +5,14 @@ import { db } from "@/db";
 import { orderItems, orders } from "@/db/schema";
 import type { ShippingMethod, ShippingZone } from "./shipping";
 import { verifyOrderToken } from "./token";
+import { getOrderPayment } from "@/features/payments/queries";
+import type { OrderStatus } from "@/lib/constants";
+import type { PaymentMethod } from "@/features/orders/types";
 
 export type OrderConfirmation = {
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  payment: Awaited<ReturnType<typeof getOrderPayment>>;
   number: number;
   customerName: string;
   city: string;
@@ -48,6 +54,12 @@ export async function getOrderConfirmation(
   if (!order || order.number !== number) return null;
 
   return {
+    status: order.status,
+    paymentMethod: order.paymentMethod,
+    payment:
+      order.paymentMethod === "mercadopago"
+        ? await getOrderPayment(orderId)
+        : null,
     number: order.number,
     customerName: order.customerName,
     city: order.city,
