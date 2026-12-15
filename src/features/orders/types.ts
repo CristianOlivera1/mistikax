@@ -39,6 +39,7 @@ export type OrderItem = {
 export type OrderStatusEvent = {
   status: OrderStatus;
   at: string;
+  changedBy?: string;
 };
 
 export type AdminOrder = {

@@ -4,6 +4,10 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { orders, orderPayments } from "@/db/schema";
 import { verifyOrderToken } from "@/features/checkout/token";
+import {
+  isPendingOrderPastTtl,
+  parseReservationTtlHours,
+} from "@/features/orders/service";
 import { createMercadoPagoPreference } from "./client";
 import { isMercadoPagoEnabled } from "./config";
 
@@ -47,6 +51,17 @@ export async function getMercadoPagoCheckout(
       if (existing.expiresAt <= new Date())
         throw new Error("PAYMENT_LINK_EXPIRED");
       return existing.checkoutUrl;
+    }
+
+    if (
+      order.createdAt instanceof Date &&
+      isPendingOrderPastTtl(
+        order.createdAt,
+        new Date(),
+        parseReservationTtlHours(process.env.ORDER_RESERVATION_TTL_HOURS),
+      )
+    ) {
+      throw new Error("PAYMENT_LINK_EXPIRED");
     }
 
     const preference = await createMercadoPagoPreference({

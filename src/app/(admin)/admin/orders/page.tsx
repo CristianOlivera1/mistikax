@@ -2,8 +2,13 @@ import type { Metadata } from "next";
 import { Pagination } from "@/components/admin/pagination";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
+import { ExpireOrdersBanner } from "@/features/orders/components/expire-orders-banner";
 import { OrderFilters } from "@/features/orders/components/order-filters";
 import { OrdersTable } from "@/features/orders/components/orders-table";
+import {
+  countExpiredPendingOrders,
+  getReservationTtlHours,
+} from "@/features/orders/expiration";
 import { getOrderPage, parseOrderFilters } from "@/features/orders/queries";
 
 export const metadata: Metadata = {
@@ -16,7 +21,11 @@ type OrdersPageProps = {
 
 export default async function OrdersPage({ searchParams }: OrdersPageProps) {
   const filters = parseOrderFilters(await searchParams);
-  const ordersPage = await getOrderPage(filters);
+  const ttlHours = getReservationTtlHours();
+  const [ordersPage, expiredCount] = await Promise.all([
+    getOrderPage(filters),
+    countExpiredPendingOrders(new Date(), ttlHours),
+  ]);
   const params = new URLSearchParams();
 
   if (filters.status !== "all") params.set("status", filters.status);
@@ -35,6 +44,8 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
         title="Pedidos"
         description="Gestiona y actualiza el estado de cada pedido."
       />
+
+      <ExpireOrdersBanner expiredCount={expiredCount} ttlHours={ttlHours} />
 
       <div className="border-border bg-card overflow-hidden rounded-lg border">
         <OrderFilters filters={filters} />

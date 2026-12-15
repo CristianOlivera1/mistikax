@@ -129,6 +129,13 @@ describe("durable checkout and reconciliation", () => {
     await expect(
       getMercadoPagoCheckout(order.id, order.number, "token"),
     ).rejects.toThrow("PAYMENT_LINK_EXPIRED");
+    transactionRows(
+      { ...order, createdAt: new Date("2020-01-01") },
+      null,
+    );
+    await expect(
+      getMercadoPagoCheckout(order.id, order.number, "token"),
+    ).rejects.toThrow("PAYMENT_LINK_EXPIRED");
     expect(mocks.createPreference).not.toHaveBeenCalled();
   });
 

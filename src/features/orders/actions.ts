@@ -1,24 +1,21 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import {
-  orderItems,
-  orderStatusHistory,
-  orders,
-  orderPayments,
-  productStock,
-  products,
-} from "@/db/schema";
+import { orderPayments, orderStatusHistory, orders } from "@/db/schema";
 import { ORDER_STATUSES, type OrderStatus } from "@/lib/constants";
 import { requireRole } from "@/features/auth/queries";
 import {
-  buildStockRestoreDeltas,
+  expirePendingOrders,
+  type ExpirePendingOrdersResult,
+} from "./expiration";
+import {
   canTransitionOrderStatus,
   statusTransitionRestoresStock,
 } from "./service";
+import { restoreOrderStock } from "./stock";
 
 type OrderActionResult =
   { status: "success" } | { status: "error"; message: string };
@@ -98,58 +95,7 @@ export async function transitionOrderStatusAction(
       }
 
       if (statusTransitionRestoresStock(next)) {
-        const itemRows = await tx
-          .select({
-            productId: orderItems.productId,
-            size: orderItems.size,
-            quantity: orderItems.quantity,
-          })
-          .from(orderItems)
-          .where(eq(orderItems.orderId, orderId))
-          .orderBy(asc(orderItems.id));
-        const restoreLines = itemRows.flatMap((row) =>
-          row.productId
-            ? [
-                {
-                  productId: row.productId,
-                  size: row.size,
-                  quantity: row.quantity,
-                },
-              ]
-            : [],
-        );
-
-        for (const delta of buildStockRestoreDeltas(restoreLines)) {
-          await tx
-            .update(productStock)
-            .set({
-              quantity: sql`${productStock.quantity} + ${delta.restoreQuantity}`,
-            })
-            .where(
-              and(
-                eq(productStock.productId, delta.productId),
-                eq(productStock.size, delta.size),
-              ),
-            );
-        }
-
-        const soldByProduct = new Map<string, number>();
-        for (const row of itemRows) {
-          if (!row.productId) continue;
-          soldByProduct.set(
-            row.productId,
-            (soldByProduct.get(row.productId) ?? 0) + row.quantity,
-          );
-        }
-
-        for (const [productId, quantity] of soldByProduct) {
-          await tx
-            .update(products)
-            .set({
-              soldCount: sql`greatest(0, ${products.soldCount} - ${quantity})`,
-            })
-            .where(eq(products.id, productId));
-        }
+        await restoreOrderStock(tx, orderId);
       }
 
       await tx
@@ -205,4 +151,39 @@ export async function updateOrderNoteAction(
   revalidateOrderPaths(parsedId.data);
 
   return { status: "success" };
+}
+
+export type ExpireOrdersActionResult =
+  | { status: "success"; summary: ExpirePendingOrdersResult }
+  | { status: "error"; message: string };
+
+export async function expirePendingOrdersAction(): Promise<ExpireOrdersActionResult> {
+  const session = await requireRole("admin");
+
+  try {
+    const summary = await expirePendingOrders({
+      actor: `admin:reservation-expired:${session.email}`,
+    });
+
+    if (summary.expired > 0 || summary.reconciledPaid > 0) {
+      revalidatePath("/admin");
+      revalidatePath("/admin/orders");
+      revalidatePath("/admin/inventory");
+      revalidatePath("/catalog");
+      revalidatePath("/");
+      for (const orderId of [
+        ...summary.expiredOrderIds,
+        ...summary.reconciledOrderIds,
+      ]) {
+        revalidatePath(`/admin/orders/${orderId}`);
+      }
+    }
+
+    return { status: "success", summary };
+  } catch {
+    return {
+      status: "error",
+      message: "No se pudieron procesar las reservas vencidas.",
+    };
+  }
 }

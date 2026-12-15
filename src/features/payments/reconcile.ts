@@ -112,6 +112,10 @@ export async function refreshMercadoPagoOrder(orderId: string) {
   });
   const results = search.results ?? [];
   const latest =
-    results.find((result) => result.status === "approved") ?? results[0];
+    results.find((result) => result.status === "approved") ??
+    results.find((result) =>
+      ["authorized", "in_process", "pending"].includes(result.status ?? ""),
+    ) ??
+    results[0];
   if (latest?.id) await reconcileMercadoPagoPayment(String(latest.id), orderId);
 }
