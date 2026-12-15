@@ -517,7 +517,7 @@ Decisiones del modelo:
 
 **Estado:** completada. El esquema reside en `src/db/schema` (`categories`, `colors`, `products`, `product_colors`, `product_images`, `product_stock`, `media` con origen `catalog`/`upload`); las migraciones de Drizzle se aplicaron a Supabase y el seed está en `src/db/seed.mts`, reproducible con `pnpm db:seed`. Las queries de catálogo e inventario son async con Drizzle y `getStockStatus`/`getStockTotal` derivan del mapa de stock del producto. Las Server Actions de producto (crear, editar con slug inmutable, archivar, duplicar), categoría (crear, editar, borrar con restricción) y media (subida y borrado con imagen en uso) validan con Zod; los uploads van a `storage/uploads/YYYY/MM/<uuid>.<ext>` con MIME real y bloqueo de path traversal y se sirven por `app/media/[...path]/route.ts` con cache inmutable. `src/lib/env.ts` valida `DATABASE_URL` y `UPLOAD_DIR`; la Fase 7 mantiene el requisito de `CART_COOKIE_SECRET`. `pnpm lint`, `pnpm typecheck` y `pnpm build` pasan. **Gate de conexión resuelto ✅:** el pooler de Supabase no tolera conexiones concurrentes en este entorno, así que `src/db/index.ts` usa `max: 1` con `connect_timeout` de 10 s y las lecturas de tienda son secuenciales; con eso el home y las rutas dinámicas responden 200 con datos reales.
 
-**Nota del pool:** con `max: 1`, ejecutar en secuencia las consultas Drizzle independientes en tienda y admin; no agruparlas con `Promise.all`.
+**Nota histórica del pool, sustituida por la sección 16:** mantener varias conexiones y `max_pipeline: 1`; las lecturas independientes pueden usar `Promise.all`. No volver a limitar toda la app a una única conexión.
 
 ### Fase 5 — Ventas, contenido y ajustes de punta a punta · Completada ✅
 
@@ -979,4 +979,63 @@ Pendiente de la Fase 13: pedido end-to-end (checkout → admin → cancelación 
 - **Seguridad:** la service key solo se usa en módulos `server-only`; el bucket es privado y el cliente nunca recibe la clave ni URLs firmadas. El SVG se sirve con CSP sandbox para que no ejecute scripts.
 - **Migración:** los objetos subidos antes del cambio se copiaron con el `object_key` y el `mime` de `media`. Se verificó con una descarga real y con una petición a la URL pública del bucket, que debe fallar.
 - **Catálogo:** las fotos reales de producto y el hero viven en `catalog/<id>.<ext>` del mismo bucket. `src/features/catalog/media-manifest.ts` guarda path, MIME, bytes y checksum para que `pnpm db:seed` las reinserte sin leer archivos locales.
-- **Pendiente:** probar una subida desde `/admin/media` con una cuenta real y definir el respaldo del bucket (Supabase incluye los objetos en los backups del proyecto; no hay versionado por defecto).
+- **Pendiente:** probar una subida desde `/admin/media` con una cuenta real y definir un respaldo separado de los archivos del bucket: los backups de Postgres incluyen sus metadatos, pero no los objetos de Storage ([documentación de Supabase](https://supabase.com/docs/guides/platform/backups)).
+
+## 14. Checkout Pro en Vercel
+
+Actualización del 29 de noviembre de 2026. La tienda usa el dominio estable `https://mistikax.vercel.app`; no se requiere ngrok.
+
+- Implementado: preferencias de Checkout Pro, referencia del pedido y total calculados en servidor, retorno firmado, webhook de Pagos, conciliación e historial idempotente.
+- Configuración: `NEXT_PUBLIC_SITE_URL` y `MP_APP_URL` apuntan al dominio estable. Las credenciales se guardan en Vercel → Environment Variables → Production y requieren Redeploy al cambiarlas.
+- Pruebas: el despliegue Production de Vercel admite cuentas de prueba; `MP_MODE` debe coincidir con el `live_mode` de la API. El vendedor de prueba verificado en este proyecto requiere `live`, porque sus pagos devuelven `true`. Los cobros reales requieren credenciales de una cuenta real y su configuración de notificaciones.
+- Webhook: `https://mistikax.vercel.app/api/payments/mercadopago/webhook`, evento **Pagos**. El simulador usa un ID de pago de Mercado Pago; no crea transacciones.
+- Runtime: Node.js, máximo de ejecución de 30 segundos para checkout/confirmación/pagos, Supabase Transaction pooler y `DB_POOL_MAX` configurable (5 por instancia en Vercel por defecto). Medios en Supabase Storage; no hay dependencia de disco persistente.
+- Comprobado públicamente: home 200; webhook incompleto 400; firma falsa 401; retorno falsificado 400. Pendiente: verificar credenciales privadas y compra completa desde el panel y la tienda.
+- La memoria no se comparte entre funciones: quedan pendientes rate limiting global y caducidad de reservas, junto con el resto de `SECURITY_REVIEW.md`.
+
+Guía operativa: [MERCADO_PAGO_SETUP.md](./MERCADO_PAGO_SETUP.md).
+
+## 15. Google OAuth y Supabase en producción
+
+Configuración operativa en [GOOGLE_SUPABASE_SETUP.md](./GOOGLE_SUPABASE_SETUP.md). Google Cloud autoriza el origen `https://mistikax.vercel.app` y devuelve a `https://uqdycznafcmsrptsncdv.supabase.co/auth/v1/callback`. Supabase define Site URL con el dominio de Vercel y permite el retorno de la app a `/auth/callback?next=/account`.
+
+Comprobado el 29 de noviembre de 2026: el proveedor Google del proyecto responde 302 hacia Google con el callback de Supabase; la ruta publicada `/auth/callback` sin código devuelve 307 a inicio de sesión. Pendiente: verificar los ajustes privados del cliente y de Supabase, y completar un inicio de sesión con una cuenta real desde el despliegue. No se cambiaron credenciales ni ajustes remotos.
+
+## 16. Bloqueo de consultas en producción
+
+Diagnóstico del 30 de noviembre de 2026: la portada empezaba a responder en unos 550 ms, pero el stream quedaba incompleto; Vercel registraba `Task timed out after 300 seconds`. React #412 (`Connection closed`) era la consecuencia del cierre. Postgres mostraba consultas a contenido, ajustes y catálogo en `active / ClientRead` durante minutos; el catálogo tenía 20 productos.
+
+La prueba de lectura con Postgres.js 4 y Supavisor reprodujo el bloqueo: con dos conexiones y `max_pipeline=100` solo terminaron 2 de 16 consultas antes del límite de diagnóstico. Con `max_pipeline=1` terminaron 20 de 20 en unos 2,3 segundos. Se corrigió `src/db/index.ts` para conservar concurrencia entre conexiones sin enviar varias consultas pendientes por el mismo socket. Se añadieron límites de espera en cola (10 s), sentencia (15 s), bloqueo (10 s) e inactividad dentro de una transacción (15 s); el cierre de conexiones ociosas baja a 5 s.
+
+No se cambiaron credenciales, permisos, migraciones ni ajustes privados. La corrección de código requiere un despliegue nuevo. Conservar `DATABASE_URL` del Transaction pooler y un pool de varias conexiones; incrementar el timeout de Vercel no resuelve este bloqueo.
+
+Validación: 68 pruebas, lint y build de producción con TypeScript aprobados. El cliente real con cinco conexiones completó 20 consultas parametrizadas y una transacción de lectura en unos 2,6 s. Con `next start`, portada, catálogo, carrito y FAQ respondieron 200 con HTML completo y sin errores RSC en 2–3 s; navegador verificado en portada y navegación al catálogo sin errores de consola. Pendiente: publicar el cambio y repetir la comprobación en el dominio de Vercel.
+
+## 17. Modo de la API y cuentas de prueba de Mercado Pago
+
+El 1 de diciembre de 2026 se diagnosticó un webhook 503 con firma aceptada. Una consulta de lectura a la API confirmó un pago aprobado cuyo monto, referencia y vendedor coinciden con el pedido guardado. El vendedor fue verificado con `test_user` en `/users/me`, pero el pago devuelve `live_mode=true`. El usuario confirmó `MP_MODE=test` en Vercel, lo que exige `false` y provoca el rechazo antes de guardar la aprobación.
+
+La corrección operativa es `MP_MODE=live` para estas credenciales verificadas, seguida de Redeploy y reenvío del mismo Data ID. El campo del cuerpo del simulador no determina el modo del pago. Se corrigió la guía para distinguir cuenta de prueba y modo técnico, y se añadió `PAYMENT_MODE_MISMATCH` con los booleanos esperado y recibido a los logs seguros del webhook y del retorno. Se conserva la respuesta 503 para un pago cuya verificación falle y todas las comprobaciones de firma, pedido, total, moneda y vendedor. No se realizó un cobro ni se marcó manualmente el pedido como pagado durante el diagnóstico.
+
+### Acceso seguro a cuentas de prueba
+
+Las cuentas de prueba y sus contraseñas se generan y administran desde Mercado Pago Developers → **Tus integraciones** → aplicación → **Cuentas de prueba**. Consultar allí por separado las credenciales de **Vendedor** y **Comprador**; usar para iniciar sesión el usuario y la contraseña que muestra el panel, no el correo personal o institucional del propietario de la cuenta. El comprador debe ser distinto del vendedor y tener país Perú. Abrir el checkout en una ventana de incógnito, iniciar sesión con el comprador de prueba y usar una tarjeta de prueba de la [guía oficial de Mercado Pago](https://www.mercadopago.com.pe/developers/es/docs/checkout-pro-preferences/integration-test/test-purchases).
+
+Tarjeta Visa de prueba para aprobación: `4009 1753 3280 6176`, vencimiento `11/30`, CVV `123`, titular `APRO`, DNI `123456789`. Usar únicamente en el entorno de prueba.
+
+No copiar usuarios, contraseñas, Access Tokens ni claves de firma al plan, al repositorio, capturas o mensajes. Los valores son privados y pueden variar por aplicación; el panel de Mercado Pago es la fuente vigente. `test_user` en la cuenta vendedora no demuestra que un pago tenga `live_mode=false`: configurar `MP_MODE` según el `live_mode` que devuelva la API para el pago real que se concilia.
+
+## 18. Estado verificado y próximos pasos para la entrega académica
+
+El 1 de diciembre de 2026 el usuario confirmó el simulador de Webhooks con respuesta 200. Una consulta de lectura verificó el pedido #1055 en `paid`, su operación en `approved` y una sola transición a pagado en el historial. Esto acredita la recepción, validación y persistencia del pago y la ausencia de una segunda transición para ese pedido. Sigue pendiente comprobar una compra nueva que se confirme automáticamente sin usar el simulador.
+
+También se verificaron los controles del registro de usuarios: solo rol cliente, sin promoción automática, `search_path` vacío y permisos públicos revocados. El bucket está privado, limitado a 5 MB y restringido a PNG/JPEG/WebP/GIF. Véase el estado actualizado de SEC-09.
+
+Orden de trabajo recomendado:
+
+1. **Reservas de stock:** implementar vencimiento y liberación transaccional una sola vez, conciliando antes los pagos en curso. La revisión encontró 8 pedidos pendientes de más de 24 horas; no se cancelaron ni se alteró el stock durante el diagnóstico.
+2. **Prueba completa en Vercel:** nueva compra de prueba con confirmación automática; rechazo, pendiente y reintento; comprobar pedido, stock e historial sin duplicados.
+3. **Cuenta de cliente:** completar recuperación de contraseña y su correo de recuperación; verificar registro, confirmación, Google, cierre de sesión y límites de acceso del editor/admin.
+4. **Entrega:** recorrido en móvil, accesibilidad básica, evidencias de las pruebas, copia de base de datos y respaldo separado de los archivos de Storage, con restauración ensayada en un entorno aislado.
+
+Para abrir ventas reales quedan además los controles operativos del informe de seguridad: límites compartidos entre instancias, MFA de administradores, concurrencia del equipo, tratamiento de devoluciones y supervisión de errores. No se declara la app completamente lista para operación comercial por un único webhook exitoso.
