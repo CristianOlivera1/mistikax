@@ -5,13 +5,19 @@ import { Icon } from "@/components/icons/icon";
 import { PageHeader } from "@/components/shared/page-header";
 import { ProductThumb } from "@/components/shared/product-thumb";
 import { SectionCard } from "@/components/shared/section-card";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ORDER_STATUSES } from "@/lib/constants";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { OrderStatusBadge } from "@/features/orders/components/order-status-badge";
 import { OrderNoteForm } from "@/features/orders/components/order-note-form";
 import { OrderStatusActions } from "@/features/orders/components/order-status-actions";
+import { getReservationTtlHours } from "@/features/orders/expiration";
 import { getOrderById, getOrderWhatsAppHref } from "@/features/orders/queries";
+import {
+  formatOrderHistoryActor,
+  isPendingOrderPastTtl,
+} from "@/features/orders/service";
 import { getOrderPayment } from "@/features/payments/queries";
 import { PAYMENT_STATUS_LABELS } from "@/features/payments/status";
 import {
@@ -47,6 +53,10 @@ export default async function OrderDetailPage({
   if (!order) notFound();
 
   const subtotal = getOrderSubtotalCents(order);
+  const ttlHours = getReservationTtlHours();
+  const reservationExpired =
+    order.status === "pending" &&
+    isPendingOrderPastTtl(new Date(order.createdAt), new Date(), ttlHours);
   const payment =
     order.paymentMethod === "mercadopago"
       ? await getOrderPayment(order.id)
@@ -84,6 +94,17 @@ export default async function OrderDetailPage({
           </>
         }
       />
+
+      {reservationExpired ? (
+        <Alert className="p-4">
+          <AlertTitle>Reserva de stock vencida</AlertTitle>
+          <AlertDescription>
+            Este pedido lleva más de {ttlHours} horas pendiente. Puedes
+            liberar las reservas vencidas desde la lista de pedidos o cancelar
+            este pedido después de verificar su pago.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       {order.paymentMethod === "mercadopago" ? (
         <SectionCard title="Pago en Mercado Pago" bodyClassName="space-y-2 p-5">
@@ -190,18 +211,25 @@ export default async function OrderDetailPage({
 
           <SectionCard title="Historial" bodyClassName="p-5">
             <ol className="border-border space-y-3 border-l pl-4">
-              {[...order.history].reverse().map((event) => (
-                <li key={`${event.status}-${event.at}`} className="relative">
-                  <span
-                    className="border-card bg-foreground absolute top-1 -left-[21px] size-2.5 rounded-full border-2"
-                    aria-hidden="true"
-                  />
-                  <p className="font-medium">{ORDER_STATUSES[event.status]}</p>
-                  <p className="text-muted-foreground text-xs">
-                    {formatDateTime(event.at)}
-                  </p>
-                </li>
-              ))}
+              {[...order.history].reverse().map((event) => {
+                const actor = formatOrderHistoryActor(event.changedBy);
+
+                return (
+                  <li key={`${event.status}-${event.at}`} className="relative">
+                    <span
+                      className="border-card bg-foreground absolute top-1 -left-[21px] size-2.5 rounded-full border-2"
+                      aria-hidden="true"
+                    />
+                    <p className="font-medium">
+                      {ORDER_STATUSES[event.status]}
+                    </p>
+                    <p className="text-muted-foreground text-xs">
+                      {formatDateTime(event.at)}
+                      {actor ? ` · ${actor}` : ""}
+                    </p>
+                  </li>
+                );
+              })}
             </ol>
           </SectionCard>
         </div>

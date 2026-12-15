@@ -94,6 +94,7 @@ function toHistoryEvent(row: OrderHistoryRow): OrderStatusEvent {
   return {
     status: row.status,
     at: row.createdAt.toISOString(),
+    changedBy: row.changedBy,
   };
 }
 

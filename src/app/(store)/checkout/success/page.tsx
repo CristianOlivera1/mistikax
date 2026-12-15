@@ -59,11 +59,11 @@ export default async function CheckoutSuccessPage({
         ¡Gracias, {order.customerName}!
       </h1>
       <p className="text-grey-dark mt-4 text-sm leading-relaxed">
-        {onlinePayment
-          ? order.status === "cancelled"
-            ? "Este pedido fue cancelado. Si realizaste un pago, contáctanos para revisarlo."
-            : paymentStatusMessage(paymentStatus)
-          : "Registramos tu pedido. Coordina el pago y la entrega por WhatsApp con nuestro equipo."}
+        {order.status === "cancelled"
+          ? "Este pedido fue cancelado o venció su plazo de reserva. Si realizaste un pago, contáctanos para revisarlo."
+          : onlinePayment
+            ? paymentStatusMessage(paymentStatus)
+            : "Registramos tu pedido. Coordina el pago y la entrega por WhatsApp con nuestro equipo."}
       </p>
       {onlinePayment ? (
         <section

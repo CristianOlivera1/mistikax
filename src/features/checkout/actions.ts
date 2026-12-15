@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   coupons,
@@ -382,11 +382,14 @@ export async function createOrderAction(
         })),
       );
 
-      const productIds = [...new Set(resolved.map((line) => line.productId))];
+      const productIds = [
+        ...new Set(resolved.map((line) => line.productId)),
+      ].sort((a, b) => a.localeCompare(b));
       await tx
         .select({ id: products.id })
         .from(products)
         .where(inArray(products.id, productIds))
+        .orderBy(asc(products.id))
         .for("update");
 
       for (const line of resolved) {
