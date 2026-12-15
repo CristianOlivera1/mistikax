@@ -5,6 +5,7 @@ import { cache } from "react";
 import { db } from "@/db";
 import { profiles } from "@/db/schema";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { resolveCustomerName } from "./customer-name";
 
 export type CustomerSession = {
   id: string;
@@ -32,7 +33,11 @@ export const getCustomerSession = cache(
     return {
       id: user.id,
       email: user.email,
-      fullName: profile?.fullName || user.email,
+      fullName: resolveCustomerName(
+        profile?.fullName,
+        user.user_metadata,
+        user.email,
+      ),
     };
   },
 );

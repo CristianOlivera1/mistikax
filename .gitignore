@@ -49,3 +49,7 @@ next-env.d.ts
 .freebuff
 .atl/
 .mp-integrate-progress.md
+SECURITY_REVIEW.md
+MERCADO_PAGO_SETUP.md
+GOOGLE_SUPABASE_SETUP.md
+plan.md
